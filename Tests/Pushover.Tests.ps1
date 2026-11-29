@@ -267,8 +267,9 @@ Describe 'New-SAPushoverMessage' {
     It 'builds the full message for an all recipient' {
         InModuleScope 'Stagearr.Core' -Parameters @{ S = (& $script:newSummary); St = $script:imported; R = $script:importResult; C = $script:poConfig; T = $script:at } {
             param($S, $St, $R, $C, $T)
-            $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -ImportResult $R -KodiStatus 'Updated' -FinishedAt $T -PushoverConfig $C -Plot 'Two Green Lantern officers investigate.'
-            $m.title | Should -Be 'Lanterns S01'
+            $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -ImportResult $R -KodiStatus 'Updated' -FinishedAt $T -PushoverConfig $C -Plot 'Two Green Lantern officers investigate.' -MediaType 'tv'
+            $m.title | Should -Be 'TV imported'
+            $m.message | Should -Match '^<b>Lanterns S01</b>\n<i>Two Green Lantern officers investigate\.</i>\n<b>Status:</b>'
             $m.html | Should -Be 1
             $m.priority | Should -Be 0
             $m.message | Should -Match '<i>Two Green Lantern officers investigate\.</i>'
@@ -286,11 +287,28 @@ Describe 'New-SAPushoverMessage' {
         }
     }
 
-    It 'titles an Imported message with only the name for a success recipient' {
+    It 'titles an Imported message with the outcome and leads the message with the plain name' {
         InModuleScope 'Stagearr.Core' -Parameters @{ S = (& $script:newSummary); St = $script:imported; R = $script:importResult; C = $script:poConfig; T = $script:at } {
             param($S, $St, $R, $C, $T)
-            $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'success' -ImportResult $R -FinishedAt $T -PushoverConfig $C
-            $m.title | Should -Be 'Lanterns S01'
+            $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'success' -ImportResult $R -FinishedAt $T -PushoverConfig $C -MediaType 'movie'
+            $m.title | Should -Be 'Movie imported'
+            $m.message | Should -Match '^<b>Lanterns S01</b>\n'
+        }
+    }
+
+    It 'falls back to Download in the title when the media type is unknown' {
+        InModuleScope 'Stagearr.Core' -Parameters @{ S = (& $script:newSummary); St = $script:imported; C = $script:poConfig; T = $script:at } {
+            param($S, $St, $C, $T)
+            (New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -FinishedAt $T -PushoverConfig $C).title | Should -Be 'Download imported'
+        }
+    }
+
+    It 'shortens a very long name line so it cannot crowd out the Status line' {
+        InModuleScope 'Stagearr.Core' -Parameters @{ S = (& $script:newSummary @{ Name = ('n' * 2000) }); St = $script:imported; C = $script:poConfig; T = $script:at } {
+            param($S, $St, $C, $T)
+            $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -FinishedAt $T -PushoverConfig $C
+            $m.message | Should -Match ('^<b>n{250}\.\.\.</b>\n')
+            $m.message | Should -Match '<b>Status:</b>'
         }
     }
 
@@ -302,24 +320,28 @@ Describe 'New-SAPushoverMessage' {
         $st = [PSCustomObject]@{ State = 'Partial'; ImportedCount = 7; HasWarnings = $true }
         InModuleScope 'Stagearr.Core' -Parameters @{ S = $sum; St = $st; R = $script:importResult; C = $script:poConfig; T = $script:at } {
             param($S, $St, $R, $C, $T)
-            $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'success' -ImportResult $R -KodiStatus 'Partial' -FinishedAt $T -PushoverConfig $C
-            $m.title | Should -Be 'Lanterns S01'
+            $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'success' -ImportResult $R -KodiStatus 'Partial' -FinishedAt $T -PushoverConfig $C -MediaType 'tv'
+            $m.title | Should -Be 'TV imported'
+            $m.message | Should -Match '^<b>Lanterns S01</b>\n'
             $m.message | Should -Not -Match 'TBA|retry|unavailable|Missing|Kodi'
             $m.message | Should -Match '<b>Subtitles:</b> English'
 
-            $all = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -ImportResult $R -KodiStatus 'Partial' -FinishedAt $T -PushoverConfig $C
-            $all.title | Should -Be 'Lanterns S01'
+            $all = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -ImportResult $R -KodiStatus 'Partial' -FinishedAt $T -PushoverConfig $C -MediaType 'tv'
+            $all.title | Should -Be 'TV imported'
+            $all.message | Should -Match '^<b>Lanterns S01</b>\n'
             $all.message | Should -Match 'retry Tue 19:00'
             $all.message | Should -Match 'unavailable: Dutch'
             $all.message | Should -Match '<b>Kodi:</b> not everything reached Kodi'
         }
     }
 
-    It 'titles a job waiting on a TBA retry with an hourglass for an all recipient and sends nothing to a success recipient' {
+    It 'marks a job waiting on a TBA retry with an hourglass for an all recipient and sends nothing to a success recipient' {
         $st = [PSCustomObject]@{ State = 'Partial'; ImportedCount = 0; HasWarnings = $true }
         InModuleScope 'Stagearr.Core' -Parameters @{ S = (& $script:newSummary); St = $st; C = $script:poConfig; T = $script:at } {
             param($S, $St, $C, $T)
-            (New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -FinishedAt $T -PushoverConfig $C).title | Should -Be '⏳ Lanterns S01'
+            $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -FinishedAt $T -PushoverConfig $C -MediaType 'tv'
+            $m.title | Should -Be 'TV waiting for retry'
+            $m.message | Should -Match '^<b>⏳ Lanterns S01</b>\n'
             New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'success' -FinishedAt $T -PushoverConfig $C | Should -BeNullOrEmpty
         }
     }
@@ -330,8 +352,9 @@ Describe 'New-SAPushoverMessage' {
         InModuleScope 'Stagearr.Core' -Parameters @{ S = $sum; St = $st; C = $script:poConfig; T = $script:at } {
             param($S, $St, $C, $T)
             New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'success' -FinishedAt $T -PushoverConfig $C | Should -BeNullOrEmpty
-            $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -FinishedAt $T -PushoverConfig $C
-            $m.title | Should -Be '❌ Lanterns S01'
+            $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -FinishedAt $T -PushoverConfig $C -MediaType 'tv'
+            $m.title | Should -Be 'TV failed'
+            $m.message | Should -Match '^<b>❌ Lanterns S01</b>\n'
             $m.priority | Should -Be 1
             $m.sound | Should -Be 'falling'
             $m.message | Should -Match '<b>Status:</b> Sonarr did not answer'
@@ -344,8 +367,9 @@ Describe 'New-SAPushoverMessage' {
         InModuleScope 'Stagearr.Core' -Parameters @{ S = (& $script:newSummary); St = $st; C = $script:poConfig; T = $script:at } {
             param($S, $St, $C, $T)
             New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'success' -FinishedAt $T -PushoverConfig $C | Should -BeNullOrEmpty
-            $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -FinishedAt $T -PushoverConfig $C
-            $m.title | Should -Be 'ℹ️ Lanterns S01'
+            $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -FinishedAt $T -PushoverConfig $C -MediaType 'movie'
+            $m.title | Should -Be 'Movie already in library'
+            $m.message | Should -Match '^<b>ℹ️ Lanterns S01</b>\n'
             $m.priority | Should -Be -1
         }
     }
@@ -356,7 +380,7 @@ Describe 'New-SAPushoverMessage' {
         InModuleScope 'Stagearr.Core' -Parameters @{ S = $sum; St = $st; C = $script:poConfig; T = $script:at } {
             param($S, $St, $C, $T)
             $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -FinishedAt $T -PushoverConfig $C -Plot 'x < y & z'
-            $m.title | Should -Be 'A<B & "C"'
+            $m.message | Should -Match '^<b>A&lt;B &amp; &quot;C&quot;</b>'
             $m.message | Should -Match 'x &lt; y &amp; z'
             $m.message | Should -Match 'bad &lt;tag&gt;'
             $m.message | Should -Not -Match '<tag>'
@@ -404,7 +428,8 @@ Describe 'New-SAPushoverMessage' {
         InModuleScope 'Stagearr.Core' -Parameters @{ S = $sum; St = $script:imported; C = $script:poConfig; T = $script:at } {
             param($S, $St, $C, $T)
             $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -FinishedAt $T -PushoverConfig $C -FolderPath 'C:\Done\Software\SomeApp 2.0'
-            $m.title | Should -Be 'SomeApp 2.0'
+            $m.title | Should -Be 'Download done'
+            $m.message | Should -Match '^<b>SomeApp 2\.0</b>\n'
             $m.message | Should -Match '<b>Files:</b> 8, 28\.1 GB'
             $m.message | Should -Match '<b>Folder:</b> C:\\Done\\Software\\SomeApp 2\.0'
             $m.message | Should -Match '<b>Took:</b> 09:22'
@@ -498,7 +523,7 @@ Describe 'Invoke-SAPushoverNotify' {
     It 'sends one message per recipient on a successful import' {
         InModuleScope 'Stagearr.Core' -Parameters @{ X = $script:ctx; I = $script:ok } { param($X, $I) Invoke-SAPushoverNotify -Context $X -JobSuccess $true -ImportResult $I }
         Should -Invoke -ModuleName 'Stagearr.Core' Send-SAPushoverMessage -Times 1 -ParameterFilter { $UserKey -eq 'uME' -and $AppToken -eq 'aTOKEN' -and $Fields.html -eq 1 }
-        Should -Invoke -ModuleName 'Stagearr.Core' Send-SAPushoverMessage -Times 1 -ParameterFilter { $UserKey -eq 'uPARTNER' -and $Fields.title -eq 'Show S01' }
+        Should -Invoke -ModuleName 'Stagearr.Core' Send-SAPushoverMessage -Times 1 -ParameterFilter { $UserKey -eq 'uPARTNER' -and $Fields.title -eq 'TV imported' -and $Fields.message -match '^<b>Show S01</b>' }
         Should -Invoke -ModuleName 'Stagearr.Core' Write-SAOutcome -Times 1 -ParameterFilter { $Level -eq 'Success' -and $Label -eq 'Pushover' -and $Text -eq 'Sent to me, partner' }
     }
 
@@ -683,8 +708,9 @@ Describe 'Review fixes: state and message' {
         $r = [PSCustomObject]@{ Success = $true; Skipped = $true; Message = 'Unknown Series' }
         InModuleScope 'Stagearr.Core' -Parameters @{ S = (& $script:sum2); St = $st; R = $r; C = $script:cfg2; T = $script:t2 } {
             param($S, $St, $R, $C, $T)
-            $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -ImportResult $R -FinishedAt $T -PushoverConfig $C
-            $m.title | Should -Be '⚠️ Show S01'
+            $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -ImportResult $R -FinishedAt $T -PushoverConfig $C -MediaType 'tv'
+            $m.title | Should -Be 'TV not imported'
+            $m.message | Should -Match '^<b>⚠️ Show S01</b>\n'
             $m.priority | Should -Be 0
             $m.message | Should -Match '<b>Status:</b> Unknown Series'
             New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'success' -ImportResult $R -FinishedAt $T -PushoverConfig $C | Should -BeNullOrEmpty
@@ -714,7 +740,7 @@ Describe 'Review fixes: state and message' {
             param($S, $St, $C, $T)
             $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -FinishedAt $T -PushoverConfig $C
             $m.message.Length | Should -BeLessOrEqual 1024
-            $m.message | Should -Match '^<b>Status:</b> x &amp; y'
+            $m.message | Should -Match '^<b>❌ Show S01</b>\n<b>Status:</b> x &amp; y'
             $m.message | Should -Not -Match '&a$|&am$|&amp$'
         }
     }
@@ -816,7 +842,7 @@ Describe 'Pushover plot setting' {
         InModuleScope 'Stagearr.Core' -Parameters @{ S = $script:plotSummary; St = $script:plotState } {
             param($S, $St)
             $m = New-SAPushoverMessage -Summary $S -StateInfo $St -Audience 'all' -FinishedAt (Get-Date) -PushoverConfig @{} -Plot 'Two officers investigate.'
-            $m.message | Should -Match '^<i>Two officers investigate\.</i>'
+            $m.message | Should -Match '^<b>Show S01</b>\n<i>Two officers investigate\.</i>'
             $m.message | Should -Not -Match 'Email plot'
         }
     }

@@ -278,10 +278,11 @@ function New-SAPushoverMessage {
         what is ready without warnings or retry times. An "all" recipient sees every state
         with its warnings.
 
-        The title is the name, preceded by an emoji only for an outcome that needs
-        attention. It is plain text (Pushover renders HTML in the message only). Every message
-        line is a self-contained HTML snippet, so shortening drops whole lines and never
-        leaves a tag open: the plot goes first, then warnings from the end.
+        The title names the outcome, such as "Movie imported". The first message line is the
+        name, preceded by an emoji only for an outcome that needs attention. The title is
+        plain text (Pushover renders HTML in the message only). Every message line is a
+        self-contained HTML snippet, so shortening drops whole lines and never leaves a tag
+        open: the plot goes first, then warnings from the end.
     .PARAMETER Summary
         The email summary hashtable ($script:SAEmailSummary).
     .PARAMETER StateInfo
@@ -298,6 +299,8 @@ function New-SAPushoverMessage {
         The [notifications.pushover] hashtable, for sounds and the poster switch.
     .PARAMETER FolderPath
         Where a passthrough job put its files.
+    .PARAMETER MediaType
+        'tv' or 'movie' from Get-SALabelType, for the title. Anything else reads "Download".
     .PARAMETER Plot
         Plot text for TV and movie jobs. Passed separately from the summary because the
         email only carries a plot when [omdb.display] plot is on.
@@ -339,6 +342,11 @@ function New-SAPushoverMessage {
         [Parameter()]
         [AllowEmptyString()]
         [AllowNull()]
+        [string]$MediaType = '',
+
+        [Parameter()]
+        [AllowEmptyString()]
+        [AllowNull()]
         [string]$Plot = ''
     )
 
@@ -362,18 +370,33 @@ function New-SAPushoverMessage {
     }
     $files = { param([int]$n) if ($n -eq 1) { '1 file' } else { "$n files" } }
 
-    # The lock screen shows little more than the title, so it leads with the name. Routine
-    # outcomes, a missing subtitle included, get no marker; the message body has the details.
+    # Android hides the title once notifications are grouped and shows only the first line of
+    # each message, so the name leads the message and the title only names the outcome.
+    # Routine outcomes, a missing subtitle included, get no marker.
+    $waiting = $state -eq 'Partial' -and $StateInfo.ImportedCount -lt 1
     $prefix = switch ($state) {
         'Failed'      { '❌' }
         'NothingNew'  { 'ℹ️' }
         'NotImported' { '⚠️' }
-        'Partial'     { if ($isAll -and $StateInfo.ImportedCount -lt 1) { '⏳' } else { '' } }
+        'Partial'     { if ($waiting) { '⏳' } else { '' } }
         default       { '' }
     }
-    $title = if ($prefix) { "$prefix $($Summary.Name)" } else { [string]$Summary.Name }
-    $titleMax = $script:SAConstants.PushoverTitleMaxLength
-    if ($title.Length -gt $titleMax) { $title = $title.Substring(0, $titleMax) }
+    $kind = if ($Summary.IsPassthrough) { 'Download' }
+            else { switch ($MediaType) { 'tv' { 'TV' } 'movie' { 'Movie' } default { 'Download' } } }
+    $title = switch ($state) {
+        'Failed'      { "$kind failed" }
+        'NothingNew'  { "$kind already in library" }
+        'NotImported' { "$kind not imported" }
+        default {
+            if ($Summary.IsPassthrough) { 'Download done' }
+            elseif ($waiting) { "$kind waiting for retry" }
+            else { "$kind imported" }
+        }
+    }
+    $nameText = if ($prefix) { "$prefix $($Summary.Name)" } else { [string]$Summary.Name }
+    $nameMax = $script:SAConstants.PushoverNameMaxLength
+    if ($nameText.Length -gt $nameMax) { $nameText = $nameText.Substring(0, $nameMax).TrimEnd() + '...' }
+    $nameLine = "<b>$(& $h $nameText)</b>"
 
     $omdb = $Summary.OmdbData
     $plotLine = $null
@@ -466,6 +489,7 @@ function New-SAPushoverMessage {
     $compose = {
         param($withPlot, $warnCount)
         $all = [System.Collections.Generic.List[string]]::new()
+        $all.Add($nameLine)
         if ($withPlot -and $plotLine) { $all.Add($plotLine) }
         $all.AddRange($lines)
         for ($i = 0; $i -lt $warnCount; $i++) { $all.Add($warningLines[$i]) }
@@ -481,7 +505,7 @@ function New-SAPushoverMessage {
         $message = & $compose $false $warnCount
     }
     if ($message.Length -gt $maxLength) {
-        # Only the fixed lines are left: cut whole lines from the end, keeping Status
+        # Only the fixed lines are left: cut whole lines from the end, keeping the name and Status
         $kept = [System.Collections.Generic.List[string]]::new()
         foreach ($line in ($message -split "`n")) {
             $candidate = if ($kept.Count) { ($kept -join "`n") + "`n" + $line } else { $line }
@@ -686,13 +710,14 @@ function Invoke-SAPushoverNotify {
         $stateInfo = Get-SAPushoverState -JobSuccess $JobSuccess -ImportResult $ImportResult `
             -MissingLanguages $MissingLanguages -TbaRetryScheduled $TbaRetryScheduled -IsPassthrough $IsPassthrough
         $folder = if ($IsPassthrough -and $Context.State) { [string]$Context.State.StagingPath } else { '' }
+        $mediaType = if ($summary.Label) { Get-SALabelType -Label ([string]$summary.Label) -Config $Context.Config } else { '' }
         $timeout = if ($poConfig.timeoutSeconds -gt 0) { [int]$poConfig.timeoutSeconds } else { 10 }
 
         $messages = @{}
         foreach ($audience in @('all', 'success')) {
             $messages[$audience] = New-SAPushoverMessage -Summary $summary -StateInfo $stateInfo -Audience $audience `
                 -ImportResult $ImportResult -KodiStatus $KodiStatus -FinishedAt (Get-Date) `
-                -PushoverConfig $poConfig -FolderPath $folder -Plot $Plot
+                -PushoverConfig $poConfig -FolderPath $folder -Plot $Plot -MediaType $mediaType
         }
         # Job logs keep no other record of the sound; without it, a ding from a config edited
         # after the job started looks the same as a sound Pushover ignored

@@ -106,9 +106,10 @@ $script:SAConstants = @{
 
     # Limits from https://pushover.net/api; longer values are rejected by the API
     PushoverMessageMaxLength   = 1024
-    PushoverTitleMaxLength     = 250
     PushoverUrlTitleMaxLength  = 100
     PushoverAttachmentMaxBytes = 5242880
+    # Not an API limit: caps the name line so it always fits in the message with the Status line
+    PushoverNameMaxLength      = 250
 
     # Time one job may spend on all its Pushover sends together, so several recipients
     # behind an unreachable API cannot hold up the queue
