@@ -83,16 +83,18 @@ A malformed entry, an unknown name in a route, or a filter other than `all` or `
 
 ## What Each Person Gets
 
-| Job outcome | `all` recipient | `success` recipient |
-|-------------|-----------------|---------------------|
-| Everything imported | `Lanterns S01`, with details | `Lanterns S01`, with details |
-| Some imported, with a problem (a TBA title waiting for its retry, a file Radarr or Sonarr rejected or skipped, a missing subtitle language) | `Lanterns S01`, with the problems | `Lanterns S01`, listing only what was imported |
-| Nothing imported yet, TBA retry scheduled | `⏳ Lanterns S01` | Nothing |
-| Already in the library at equal or better quality | `ℹ️ Lanterns S01`, sent silently | Nothing |
-| Nothing imported, rejected for another reason (for example an unknown series) | `⚠️ Lanterns S01`, with the reason | Nothing |
-| Failed or blocked | `❌ Lanterns S01`, high priority, with the reason | Nothing |
-| Passthrough job (unknown label) done | The download name | The download name |
-| Passthrough job failed | `❌` and the download name | Nothing |
+| Job outcome | Title | `all` recipient | `success` recipient |
+|-------------|-------|-----------------|---------------------|
+| Everything imported | `TV imported` | `Lanterns S01`, with details | `Lanterns S01`, with details |
+| Some imported, with a problem (a TBA title waiting for its retry, a file Radarr or Sonarr rejected or skipped, a missing subtitle language) | `TV imported` | `Lanterns S01`, with the problems | `Lanterns S01`, listing only what was imported |
+| Nothing imported yet, TBA retry scheduled | `TV waiting for retry` | `⏳ Lanterns S01` | Nothing |
+| Already in the library at equal or better quality | `TV already in library` | `ℹ️ Lanterns S01`, sent silently | Nothing |
+| Nothing imported, rejected for another reason (for example an unknown series) | `TV not imported` | `⚠️ Lanterns S01`, with the reason | Nothing |
+| Failed or blocked | `TV failed` | `❌ Lanterns S01`, high priority, with the reason | Nothing |
+| Passthrough job (unknown label) done | `Download done` | The download name | The download name |
+| Passthrough job failed | `Download failed` | `❌` and the download name | Nothing |
+
+The recipient columns show the first line of the message. A movie job says `Movie` in the title instead of `TV`.
 
 When a TBA retry later imports the missing episode, that retry is its own job and sends its own message, so a `success` recipient still hears about it.
 
@@ -102,9 +104,9 @@ Episodes that were skipped because the library already had them at equal or bett
 
 ## What a Message Contains
 
-The title starts with the name, because that is what the lock screen shows before you open the message. An outcome that needs your attention gets an emoji in front (see the table above); a normal import has none, and neither does a missing subtitle language, which is common. The **Status** line in the message says what happened. The lock screen shows the title and the first lines as plain text; open the message in the Pushover app to see the formatting.
+The title says what happened, such as `Movie imported` or `TV failed`. The first line of the message is the show or movie name in bold, because Android hides the title once several notifications are grouped and shows only the first line of each message. An outcome that needs your attention gets an emoji in front of the name (see the table above); a normal import has none, and neither does a missing subtitle language, which is common. The notification shows the text without formatting; open the message in the Pushover app to see it formatted.
 
-For TV and movies, in this order, each line only when the data is there:
+For TV and movies, after the name, in this order, each line only when the data is there:
 
 - The plot, unless `plot = false`: OMDb's short plot, or the Radarr or Sonarr overview when OMDb has none, shortened to `plotMaxLength` under [`[omdb.display]`](settings-reference.md#omdbdisplay) (150 characters by default). This is separate from the email, which shows a plot only when `[omdb.display] plot` is on.
 - **Status:** what was imported, such as `Imported S01E01-E03 to Sonarr`. For more than three episodes it shows the count, as the email does. A very long error is shortened.
@@ -114,9 +116,9 @@ For TV and movies, in this order, each line only when the data is there:
 - For an `all` recipient: the warnings and errors from the job, the same ones the email lists.
 - The poster as the image, unless `poster = false`, and a **View in Radarr** or **View in Sonarr** button. The button uses the address Stagearr has for Radarr or Sonarr, so it only opens where that address is reachable, typically at home. Medusa imports have no button.
 
-For a passthrough job: the number and size of the files, the folder they are in, and how long the job took.
+For a passthrough job, after the name: the number and size of the files, the folder they are in, and how long the job took.
 
-A message is limited to 1024 characters. When there is more, the plot is left out first, then the last warnings, with a line saying how many more are in the job log.
+A message is limited to 1024 characters. When there is more, the plot is left out first, then the last warnings, with a line saying how many more are in the job log. The name line always stays; a name longer than 250 characters is shortened.
 
 ---
 
