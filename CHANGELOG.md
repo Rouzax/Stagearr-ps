@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.18.0] - 2026-11-29
+
 ### Changed
 - **Pushover messages start with the name; the title says what happened.** Android hides the title once several notifications are grouped and shows only the first line of each message, so the show or movie name now leads the message in bold, with the emoji for an outcome that needs attention in front of it (`❌ Lanterns S01`). The title names the outcome: `Movie imported`, `TV imported`, `TV failed`, `Movie not imported`, `TV already in library`, `TV waiting for retry`, or `Download done` and `Download failed` for passthrough jobs.
 
