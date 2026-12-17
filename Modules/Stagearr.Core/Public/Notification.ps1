@@ -93,6 +93,8 @@ function Send-SAEmail {
         $fromAddress = "$($Config.fromName) <$($Config.from)>"
     }
     
+    $timeoutSeconds = Get-SAEmailTimeoutSeconds -Config $Config
+
     # Show progress (email can take a few seconds)
     Write-SAProgress -Label "Email" -Text "Sending notification..." -Indent 1
     
@@ -113,7 +115,7 @@ function Send-SAEmail {
             }
             $effectiveInlineImages = @()
         }
-        return Send-SAEmailMailozaurr -Config $Config -Subject $Subject -Body $Body -FromAddress $fromAddress -Priority $Priority -InlineImages $effectiveInlineImages
+        return Send-SAEmailMailozaurr -Config $Config -TimeoutSeconds $timeoutSeconds -Subject $Subject -Body $Body -FromAddress $fromAddress -Priority $Priority -InlineImages $effectiveInlineImages
     }
     
     # Fallback to Send-MailMessage (no Mailozaurr installed)
@@ -121,7 +123,120 @@ function Send-SAEmail {
     if ($InlineImages -and $InlineImages.Count -gt 0) {
         Write-SAVerbose -Label "Email" -Text "Inline images not supported with Send-MailMessage fallback"
     }
-    return Send-SAEmailBuiltin -Config $Config -Subject $Subject -Body $Body -FromAddress $fromAddress -Priority $Priority
+    return Send-SAEmailBuiltin -Config $Config -TimeoutSeconds $timeoutSeconds -Subject $Subject -Body $Body -FromAddress $fromAddress -Priority $Priority
+}
+
+function Get-SAEmailTimeoutSeconds {
+    <#
+    .SYNOPSIS
+        Reads notifications.email.timeoutSeconds. Pure function.
+    .OUTPUTS
+        [int], the default when the setting is absent or not a whole number of at least 1.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Config
+    )
+
+    $value = $Config.timeoutSeconds
+    if (($value -is [int] -or $value -is [long]) -and $value -ge 1 -and $value -le [int]::MaxValue) {
+        return [int]$value
+    }
+    return [int]$script:SAConstants.EmailSendTimeoutSeconds
+}
+
+function Invoke-SAEmailProcess {
+    <#
+    .SYNOPSIS
+        Runs an email send in its own PowerShell process, and throws if it fails or runs out of time.
+    .DESCRIPTION
+        A blocked SMTP call cannot be interrupted from within its own process. Start-Job is
+        unsuitable: stopping or removing a job with a blocked call waits for that call, and
+        when its process is killed, Remove-Job and the exit of this process wait a minute.
+    .PARAMETER ScriptBlock
+        Receives Parameters as its only argument. Runs without access to this module.
+    .PARAMETER Parameters
+        Values that survive a round trip through JSON. Passed over stdin, so the SMTP
+        password is never visible on a command line.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [scriptblock]$ScriptBlock,
+
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Parameters,
+
+        [Parameter(Mandatory = $true)]
+        [int]$TimeoutSeconds,
+
+        [Parameter()]
+        [string]$TimeoutHint = ''
+    )
+
+    $command = @"
+`$ProgressPreference = 'SilentlyContinue'
+try {
+    `$json = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadLine()))
+    & { $ScriptBlock } (`$json | ConvertFrom-Json) *> `$null
+} catch {
+    [Console]::Error.Write([Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(`$_.Exception.Message)))
+    exit 1
+}
+exit 0
+"@
+    # Base64 both ways keeps non-ASCII text intact whatever the console code page is
+    $payload = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($Parameters | ConvertTo-Json -Depth 5 -Compress)))
+
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+    foreach ($argument in @('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand',
+            [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($command)))) {
+        $startInfo.ArgumentList.Add($argument)
+    }
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardInput = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+
+    $limitMs = [Math]::Min([long]$TimeoutSeconds * 1000, [int]::MaxValue)
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $process = [System.Diagnostics.Process]::Start($startInfo)
+    try {
+        # Read both streams from the start: a full pipe would block the process
+        $null = $process.StandardOutput.ReadToEndAsync()
+        $errorText = $process.StandardError.ReadToEndAsync()
+
+        # Asynchronous, because a poster can exceed the pipe buffer before the process reads it.
+        # WaitAny does not throw if the process died early; its exit code reports that below.
+        $write = $process.StandardInput.WriteLineAsync($payload)
+        $written = [System.Threading.Tasks.Task]::WaitAny(@($write), [int]$limitMs) -eq 0
+
+        $remainingMs = [int][Math]::Max(0, $limitMs - $watch.ElapsedMilliseconds)
+        if (-not $written -or -not $process.WaitForExit($remainingMs)) {
+            throw "Email send timed out after $TimeoutSeconds seconds. $TimeoutHint".TrimEnd(' ', '.')
+        }
+
+        if ($process.ExitCode -ne 0) {
+            $message = $errorText.GetAwaiter().GetResult()
+            try {
+                $message = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($message))
+            } catch {
+                # Not written by the script above: PowerShell itself failed to start or crashed
+                $message = "Email process exited with code $($process.ExitCode). $message".Trim()
+            }
+            throw $message
+        }
+    } finally {
+        if (-not $process.HasExited) {
+            $process.Kill($true)
+            $null = $process.WaitForExit(5000)
+        }
+        $process.Dispose()
+    }
 }
 
 function Send-SAEmailMailozaurr {
@@ -130,7 +245,7 @@ function Send-SAEmailMailozaurr {
         Sends email using Mailozaurr module.
     .NOTES
         Supports inline images with CID references for displaying posters in email clients.
-        Images are serialized as base64 for job boundary crossing, then written to temp
+        Images are passed to the send process as base64, then written to temp
         files for attachment. MailKit (used by Mailozaurr) handles the CID linking.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '',
@@ -160,8 +275,8 @@ function Send-SAEmailMailozaurr {
     )
     
     try {
-        # Build params as simple types that can serialize across job boundary
-        $jobParams = @{
+        # Simple types only: they are passed to another process as JSON
+        $sendParams = @{
             From         = $FromAddress
             To           = $Config.to
             Subject      = $Subject
@@ -172,6 +287,7 @@ function Send-SAEmailMailozaurr {
             User         = $Config.smtp.user
             Password     = $Config.smtp.password
             InlineImages = @()
+            TimeoutMs    = [int][Math]::Min([long]$TimeoutSeconds * 1000, [int]::MaxValue)
         }
         
         # Convert inline images to serializable format (base64)
@@ -179,7 +295,7 @@ function Send-SAEmailMailozaurr {
             foreach ($img in $InlineImages) {
                 if ($null -ne $img.Bytes -and $img.Bytes.Length -gt 0 -and 
                     -not [string]::IsNullOrWhiteSpace($img.ContentId)) {
-                    $jobParams.InlineImages += @{
+                    $sendParams.InlineImages += @{
                         ContentId = $img.ContentId
                         Base64    = [Convert]::ToBase64String($img.Bytes)
                         MimeType  = if ($img.MimeType) { $img.MimeType } else { 'image/jpeg' }
@@ -188,8 +304,7 @@ function Send-SAEmailMailozaurr {
             }
         }
         
-        # Use Start-Job for process isolation - can be killed unlike runspace
-        $job = Start-Job -ScriptBlock {
+        $sendScript = {
             param($p)
             
             # Suppress verbose from module import ("Populating RepositorySourceLocation...")
@@ -205,8 +320,14 @@ function Send-SAEmailMailozaurr {
                 Port     = $p.Port
                 Priority = $p.Priority
             }
+
+            # Mailozaurr has its own, shorter default limit (12 seconds in 3.1.5). Not every
+            # version is known to have the parameter, and an unknown one would fail the send.
+            if ((Get-Command Send-EmailMessage).Parameters.ContainsKey('Timeout')) {
+                $smtpParams.Timeout = $p.TimeoutMs
+            }
             
-            # Build credential inside job
+            # A credential cannot be passed between processes, so build it here
             if ($p.User) {
                 $securePassword = ConvertTo-SecureString $p.Password -AsPlainText -Force
                 $smtpParams.Credential = New-Object System.Management.Automation.PSCredential ($p.User, $securePassword)
@@ -220,12 +341,9 @@ function Send-SAEmailMailozaurr {
             }
             
             # Handle inline images for CID references
-            # Note: Data crossing job boundary becomes Deserialized.* PSObjects
-            # Must explicitly convert to proper types
             [string[]]$inlineAttachmentPaths = @()
             if ($p.InlineImages -and @($p.InlineImages).Count -gt 0) {
                 foreach ($img in @($p.InlineImages)) {
-                    # Explicitly extract strings from potentially deserialized PSObject
                     $contentId = [string]$img.ContentId
                     $base64Data = [string]$img.Base64
                     
@@ -262,42 +380,22 @@ function Send-SAEmailMailozaurr {
                     Remove-Item -Path $f -Force -ErrorAction SilentlyContinue
                 }
             }
-        } -ArgumentList $jobParams
-        
-        # Wait with timeout
-        $completed = Wait-Job -Job $job -Timeout $TimeoutSeconds
-        
-        if ($null -eq $completed) {
-            # Timed out - fire and forget cleanup (don't wait for Stop-Job which blocks on PS5)
-            $null = Start-Job -ScriptBlock { 
-                param($jobId) 
-                Stop-Job -Id $jobId -ErrorAction SilentlyContinue
-                Remove-Job -Id $jobId -Force -ErrorAction SilentlyContinue
-            } -ArgumentList $job.Id
-            throw "Email send timed out after $TimeoutSeconds seconds"
         }
         
-        # Check job state and errors
-        if ($job.State -eq 'Failed') {
-            $errorMsg = $job.ChildJobs[0].JobStateInfo.Reason.Message
-            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
-            throw $errorMsg
+        try {
+            Invoke-SAEmailProcess -ScriptBlock $sendScript -Parameters $sendParams -TimeoutSeconds $TimeoutSeconds
+        } finally {
+            # A killed send never reaches its own cleanup
+            foreach ($img in $sendParams.InlineImages) {
+                Remove-Item -LiteralPath ([System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), $img.ContentId)) -Force -ErrorAction SilentlyContinue
+            }
         }
-        
-        # Get any error output
-        $jobError = $job.ChildJobs[0].Error | Select-Object -First 1
-        if ($jobError) {
-            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
-            throw $jobError.Exception.Message
-        }
-        
-        Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
         
         Write-SAOutcome -Level Success -Label "Email" -Text "Sent to $($Config.to)" -Indent 1
         return $true
         
     } catch {
-        Write-SAOutcome -Level Error -Label "Email" -Text "Failed: $($_.Exception.Message)" -Indent 1
+        Write-SAOutcome -Level Warning -Label "Email" -Text "Failed: $($_.Exception.Message)" -Indent 1
         return $false
     }
 }
@@ -348,8 +446,8 @@ function Send-SAEmailBuiltin {
     }
     
     try {
-        # Build params as simple types for job serialization
-        $jobParams = @{
+        # Simple types only: they are passed to another process as JSON
+        $sendParams = @{
             From       = $FromAddress
             To         = $Config.to
             Subject    = $Subject
@@ -362,8 +460,7 @@ function Send-SAEmailBuiltin {
             UseSsl     = $Config.smtp.port -in @(465, 587)
         }
         
-        # Use Start-Job for process isolation - can be killed unlike runspace
-        $job = Start-Job -ScriptBlock {
+        $sendScript = {
             param($p)
 
             $mailParams = @{
@@ -381,7 +478,7 @@ function Send-SAEmailBuiltin {
                 $mailParams.UseSsl = $true
             }
             
-            # Build credential inside job
+            # A credential cannot be passed between processes, so build it here
             if ($p.User) {
                 $securePassword = ConvertTo-SecureString $p.Password -AsPlainText -Force
                 $mailParams.Credential = New-Object System.Management.Automation.PSCredential ($p.User, $securePassword)
@@ -389,42 +486,15 @@ function Send-SAEmailBuiltin {
             
             $WarningPreference = 'SilentlyContinue'
             Send-MailMessage @mailParams -ErrorAction Stop
-        } -ArgumentList $jobParams
-        
-        # Wait with timeout
-        $completed = Wait-Job -Job $job -Timeout $TimeoutSeconds
-        
-        if ($null -eq $completed) {
-            # Timed out - fire and forget cleanup (don't wait for Stop-Job which blocks on PS5)
-            $null = Start-Job -ScriptBlock { 
-                param($jobId) 
-                Stop-Job -Id $jobId -ErrorAction SilentlyContinue
-                Remove-Job -Id $jobId -Force -ErrorAction SilentlyContinue
-            } -ArgumentList $job.Id
-            throw "Email send timed out after $TimeoutSeconds seconds. If using port 465, try port 587 or PowerShell 7+."
         }
         
-        # Check job state and errors
-        if ($job.State -eq 'Failed') {
-            $errorMsg = $job.ChildJobs[0].JobStateInfo.Reason.Message
-            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
-            throw $errorMsg
-        }
-        
-        # Get any error output
-        $jobError = $job.ChildJobs[0].Error | Select-Object -First 1
-        if ($jobError) {
-            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
-            throw $jobError.Exception.Message
-        }
-        
-        Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+        Invoke-SAEmailProcess -ScriptBlock $sendScript -Parameters $sendParams -TimeoutSeconds $TimeoutSeconds -TimeoutHint 'If using port 465, try port 587 or install Mailozaurr.'
         
         Write-SAOutcome -Level Success -Label "Email" -Text "Sent to $($Config.to)" -Indent 1
         return $true
         
     } catch {
-        Write-SAOutcome -Level Error -Label "Email" -Text "Failed: $($_.Exception.Message)" -Indent 1
+        Write-SAOutcome -Level Warning -Label "Email" -Text "Failed: $($_.Exception.Message)" -Indent 1
         return $false
     }
 }

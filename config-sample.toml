@@ -142,6 +142,7 @@ from = "stagearr@example.com"
 fromName = "Stagearr"
 subjectStyle = "detailed" # detailed | quality | source | group | hash | none | custom
 subjectTemplate = "{result}{label}: {name} [{resolution} {source}-{group}]"
+timeoutSeconds = 60 # longest a send may take; the next job waits for it
 
 [notifications.email.smtp]
 server = "smtp.gmail.com"

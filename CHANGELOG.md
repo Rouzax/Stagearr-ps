@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **The email time limit is a setting.** `timeoutSeconds` under `[notifications.email]` sets how long a send may take, in seconds. You only need to add it to change the default.
+
+### Changed
+- **Emails get 60 seconds to send instead of 10.** Slow but working sends were cut off and reported as failed. The limit is now also passed to Mailozaurr, which has a shorter limit of its own (12 seconds in version 3.1.5).
+- **A failed email is a warning, not an error.** The job log ended with `Result:   Failed` when only the email had failed, even though the import had succeeded. It now ends with `Completed with warnings`.
+
+### Fixes
+- **An email that runs out of time is really stopped.** The send kept running in the background after Stagearr had reported it as timed out.
+
 ## [2.18.0] - 2026-11-29
 
 ### Changed

@@ -118,6 +118,7 @@ $script:SAConfigDefaults = @{
             fromName        = 'Stagearr'
             subjectStyle    = 'detailed'
             subjectTemplate = ''
+            timeoutSeconds  = 60
             smtp = @{
                 server   = ''
                 port     = 465
