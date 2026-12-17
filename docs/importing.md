@@ -32,6 +32,9 @@ This is the *arr side of the configuration. It is unrelated to Stagearr's own `r
 3. If you use **Remote Path Mapping** in the *arr app, map the download client's path to that empty folder.
 4. The *arr app looks for completed downloads there, finds nothing, and never auto-imports.
 
+!!! note "The mapping must match the path qBittorrent reports"
+    Remote Path Mapping compares paths as text. If you change the save path in qBittorrent, for example from `C:\Downloads\` to `\\SERVER\Downloads\`, the old mapping no longer applies, even if both lead to the same folder, and the *arr app starts importing raw files. In both Radarr and Sonarr, add a mapping from the new path to the empty folder.
+
 This is preferred because the *arr app still tracks download progress and shows queue status, while auto-import is prevented. Stagearr bypasses this entirely by calling ManualImport with explicit file paths.
 
 ### Option B: Disable Completed Download Handling

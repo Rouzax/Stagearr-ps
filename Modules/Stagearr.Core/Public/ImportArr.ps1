@@ -623,12 +623,33 @@ function Invoke-SAArrImport {
         $successMsg = "Imported"
         $verification = $null
         $verifiedCount = $importableFiles.Count
+        $shortfall = $null
         if (-not [string]::IsNullOrWhiteSpace($DownloadId)) {
             $verification = Get-SAImportVerification -AppType $AppType -Config $Config -DownloadId $DownloadId -ExpectedCount $importableFiles.Count -Since $verifySince
             if ($null -ne $verification) {
                 $verifiedCount = $verification.ImportedCount
                 if (-not $verification.IsComplete) {
-                    Write-SAOutcome -Level Warning -Label $label -Text "Imported $verifiedCount of $($importableFiles.Count) files (some silently skipped by $label)" -Duration $importResult.Duration -Indent 1
+                    $shortfall = Get-SAImportShortfall -ImportableFiles $importableFiles -AppType $AppType -Verification $verification
+                    if ($shortfall.IsRepeat -and $verifiedCount -eq 0) {
+                        $repeatMsg = "Already imported by an earlier run"
+                        Write-SAOutcome -Level Success -Label $label -Text $repeatMsg -Duration $importResult.Duration -Indent 1
+                        return [PSCustomObject]@{
+                            Success         = $true
+                            Message         = $repeatMsg
+                            Duration        = $importResult.Duration
+                            ImportedFiles   = @()
+                            ImportedCount   = 0
+                            SkippedFiles    = $skippedFilePaths
+                            SkippedCount    = $rejectionSummary.RejectedCount
+                            ArrMetadata     = $arrMetadata
+                            Skipped         = $true
+                            QualityRejected = $true
+                            ErrorType       = $null
+                        }
+                    }
+                    if (-not $shortfall.IsRepeat) {
+                        Write-SAOutcome -Level Warning -Label $label -Text "Imported $verifiedCount of $($importableFiles.Count) files ($($shortfall.Reason))" -Duration $importResult.Duration -Indent 1
+                    }
                 }
             }
         }
@@ -639,16 +660,20 @@ function Invoke-SAArrImport {
         # emitting misleading per-file notes (e.g. "Imported 1 file" when zero
         # were verified). The count-based fallback path is then used instead.
         $importedFilePaths = @()
-        $isPartialVerification = $null -ne $verification -and -not $verification.IsComplete
+        $isRepeat = $null -ne $shortfall -and $shortfall.IsRepeat
+        $isPartialVerification = $null -ne $verification -and -not $verification.IsComplete -and -not $isRepeat
         if (-not $isPartialVerification) {
             foreach ($file in $importableFiles) {
                 $importedFilePaths += $file.path
             }
         }
 
-        if ($verifiedCount -ge $importableFiles.Count -or $null -eq $verification) {
+        if (-not $isPartialVerification) {
             $successMsg = "Imported"
-            if ($rejectionSummary.IsPartialRejected) {
+            if ($isRepeat) {
+                $fileWord = Get-SAPluralForm -Count $verifiedCount -Singular 'file'
+                $successMsg = "Imported $verifiedCount $fileWord, the rest by an earlier run"
+            } elseif ($rejectionSummary.IsPartialRejected) {
                 $fileWord = Get-SAPluralForm -Count $importableFiles.Count -Singular 'file'
                 $successMsg = "Imported $($importableFiles.Count) $fileWord"
             }
@@ -678,7 +703,7 @@ function Invoke-SAArrImport {
             SkippedCount     = $rejectionSummary.RejectedCount
             AbortedFiles     = @()
             AbortedCount     = $silentlySkipped
-            AbortReason      = if ($isPartialVerification) { "silently skipped by $label" } else { '' }
+            AbortReason      = if ($isPartialVerification) { $shortfall.Reason } else { '' }
             ArrMetadata      = $arrMetadata
             Skipped          = $false
             QualityRejected  = $false
@@ -712,7 +737,8 @@ function Invoke-SAArrImport {
                     }
                     Write-SAOutcome -Level Success -Label $label -Text $successMsg -Duration $importResult.Duration -Indent 1
                 } else {
-                    Write-SAOutcome -Level Warning -Label $label -Text "Imported $verifiedCount of $($importableFiles.Count) files (some silently skipped by $label)" -Duration $importResult.Duration -Indent 1
+                    $shortfall = Get-SAImportShortfall -ImportableFiles $importableFiles -AppType $AppType -Verification $verification
+                    Write-SAOutcome -Level Warning -Label $label -Text "Imported $verifiedCount of $($importableFiles.Count) files ($($shortfall.Reason))" -Duration $importResult.Duration -Indent 1
                 }
 
                 $isPartialNre = $verifiedCount -lt $importableFiles.Count
@@ -737,7 +763,7 @@ function Invoke-SAArrImport {
                     SkippedCount     = $rejectionSummary.RejectedCount
                     AbortedFiles     = @()
                     AbortedCount     = if ($isPartialNre) { $silentlySkippedNre } else { 0 }
-                    AbortReason      = if ($isPartialNre) { "silently skipped by $label" } else { '' }
+                    AbortReason      = if ($isPartialNre) { $shortfall.Reason } else { '' }
                     ArrMetadata      = $arrMetadata
                     Skipped          = $false
                     QualityRejected  = $false

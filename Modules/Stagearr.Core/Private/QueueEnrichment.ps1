@@ -126,7 +126,8 @@ function Get-SAImportVerification {
         Records whose date cannot be parsed are kept (fail-open) so a real
         import is never silently dropped. Omit for all-time behavior.
     .OUTPUTS
-        PSCustomObject with ImportedCount, ExpectedCount, IsComplete, or $null on failure.
+        PSCustomObject with ImportedCount, ExpectedCount, IsComplete, Records and PriorRecords
+        (imports of the same download from before Since), or $null on failure.
     #>
     [CmdletBinding()]
     param(
@@ -169,6 +170,7 @@ function Get-SAImportVerification {
 
     $applySince = $PSBoundParameters.ContainsKey('Since')
     $sinceUtc = if ($applySince) { $Since.ToUniversalTime() } else { $null }
+    $priorRecords = [System.Collections.Generic.List[object]]::new()
 
     $records = @()
     if ($null -ne $result.Data -and $null -ne $result.Data.records) {
@@ -205,6 +207,7 @@ function Get-SAImportVerification {
                         ).ToUniversalTime()
                     }
                     $keep = $recDate -ge $sinceUtc
+                    if (-not $keep) { $priorRecords.Add($rec) }
                 } catch {
                     $keep = $true
                 }
@@ -223,6 +226,83 @@ function Get-SAImportVerification {
         ExpectedCount = $ExpectedCount
         IsComplete    = $isComplete
         Records       = $records
+        PriorRecords  = $priorRecords.ToArray()
+    }
+}
+
+function Get-SAImportShortfall {
+    <#
+    .SYNOPSIS
+        Explains why history confirms fewer imports than were sent. Pure function.
+    .DESCRIPTION
+        Radarr and Sonarr record nothing when they keep the file they have. Usually the same
+        download was imported before, and the source folder of that import tells by whom:
+        the same staged path means an earlier Stagearr run, so nothing is missing. Any other
+        folder means something imported the unprocessed download, and the library may still
+        have that version.
+    .PARAMETER ImportableFiles
+        Scan files sent for import, each carrying .path and .episodes or .movie.
+    .PARAMETER AppType
+        'Radarr' or 'Sonarr'.
+    .PARAMETER Verification
+        Incomplete result from Get-SAImportVerification.
+    .OUTPUTS
+        PSCustomObject with IsRepeat (every missing file came from an earlier Stagearr run)
+        and Reason (for the log and email).
+    #>
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object[]]$ImportableFiles,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Radarr', 'Sonarr')]
+        [string]$AppType,
+
+        [Parameter(Mandatory = $true)]
+        [object]$Verification
+    )
+
+    $idField = if ($AppType -eq 'Sonarr') { 'episodeId' } else { 'movieId' }
+    $importedIds = @($Verification.Records | ForEach-Object { $_.$idField } | Where-Object { $null -ne $_ })
+
+    $repeats = 0
+    $missing = 0
+    $fromElsewhere = 0
+    $episodeNames = @()
+    foreach ($file in $ImportableFiles) {
+        $ids = @(if ($AppType -eq 'Sonarr') { $file.episodes | ForEach-Object { $_.id } } else { $file.movie.id })
+        if (@($ids | Where-Object { $_ -in $importedIds }).Count -gt 0) {
+            continue
+        }
+        $missing++
+
+        # The most recent import decides what the library has now
+        $last = $Verification.PriorRecords | Where-Object { $null -ne $_ -and $_.$idField -in $ids } |
+            Sort-Object -Property { $_.date } | Select-Object -Last 1
+        if ($null -eq $last) {
+            continue
+        }
+        if (-not [string]::IsNullOrWhiteSpace($file.path) -and $last.data.droppedPath -eq $file.path) {
+            $repeats++
+            continue
+        }
+        $fromElsewhere++
+        foreach ($episode in @($file.episodes | Where-Object { $null -ne $_.episodeNumber })) {
+            $episodeNames += 'S{0:D2}E{1:D2}' -f [int]$episode.seasonNumber, [int]$episode.episodeNumber
+        }
+    }
+
+    $reason = if ($fromElsewhere -gt 0) {
+        "$($episodeNames -join ', ') already imported from another folder; the library may have the unprocessed version".Trim()
+    } else {
+        "silently skipped by $AppType"
+    }
+
+    return [PSCustomObject]@{
+        IsRepeat = $missing -gt 0 -and $repeats -eq $missing
+        Reason   = $reason
     }
 }
 

@@ -451,7 +451,9 @@ Multiple labels can be configured to route downloads to the correct importer.
 | `Get-SAJobs` | Get jobs by state | Queue.ps1 |
 | `Remove-SAJob` | Remove job | Queue.ps1 |
 | `Start-SAWorker` | Process pending jobs | Queue.ps1 |
-| `Restore-SAOrphanedJobs` | Restore crashed jobs | Queue.ps1 |
+| `Restore-SAOrphanedJobs` | Restore crashed jobs; remove leftovers of finished ones | Queue.ps1 |
+| `Save-SAFinishedJob` | File a job as completed or failed, even when its running file cannot be moved (internal) | Queue.ps1 |
+| `Get-SAImportShortfall` | Explain why history shows fewer imports than files sent (internal) | QueueEnrichment.ps1 |
 | `Update-SAJobProgress` | Update running job's phase/activity for `-Status` | Queue.ps1 |
 
 ### Job Processing

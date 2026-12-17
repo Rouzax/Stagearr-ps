@@ -281,6 +281,9 @@ function Restore-SAOrphanedJobs {
         When a worker acquires the lock, any jobs in "running" state are orphaned
         (from crashes/reboots) since the previous worker is no longer running.
         This function moves them back to pending for reprocessing.
+
+        A running file whose job is already filed as completed or failed is a leftover of a
+        move that did not succeed. It is removed, because reprocessing would import twice.
     .PARAMETER QueueRoot
         Path to the queue root directory.
     .OUTPUTS
@@ -313,6 +316,17 @@ function Restore-SAOrphanedJobs {
         try {
             $job = Get-Content -LiteralPath $jobFile.FullName -Raw | ConvertFrom-Json | ConvertTo-SAHashtable
             
+            # createdAt tells this run of the job apart from an earlier one with the same id
+            $finished = @('completed', 'failed') | ForEach-Object {
+                $finishedPath = Join-Path -Path $QueueRoot -ChildPath $_ | Join-Path -ChildPath $jobFile.Name
+                if (Test-Path -LiteralPath $finishedPath) { Read-SAJobFile -Path $finishedPath }
+            } | Where-Object { $_.createdAt -eq $job.createdAt }
+            if ($finished) {
+                Remove-Item -LiteralPath $jobFile.FullName -Force -ErrorAction Stop
+                Write-SAVerbose -Label "Queue" -Text "Removed leftover of finished job: $($job.id)"
+                continue
+            }
+
             # Move back to pending
             Move-SAJobState -QueueRoot $QueueRoot -JobId $job.id -FromState 'running' -ToState 'pending'
             
@@ -424,7 +438,14 @@ function Start-SAWorker {
             $pendingJob.startedAt = Get-SATimestamp
             $pendingJob.updatedAt = Get-SATimestamp
             Update-SAJobFile -QueueRoot $QueueRoot -Job $pendingJob
-            Move-SAJobState -QueueRoot $QueueRoot -JobId $pendingJob.id -FromState 'pending' -ToState 'running'
+            try {
+                Move-SAJobState -QueueRoot $QueueRoot -JobId $pendingJob.id -FromState 'pending' -ToState 'running'
+            } catch {
+                # Running it from pending would process it twice. Stop instead of trying the
+                # next job: this one stays first in line, so the loop would only meet it again.
+                Write-SAOutcome -Level Error -Label "Queue" -Text "$($_.Exception.Message). The job stays queued for the next run."
+                break
+            }
             $pendingJob.state = 'running'
             
             # Console header with short name
@@ -487,8 +508,7 @@ function Start-SAWorker {
                         completedAt = Get-SATimestamp
                     }
 
-                    Move-SAJobState -QueueRoot $QueueRoot -JobId $pendingJob.id -FromState 'running' -ToState 'completed'
-                    Update-SAJobFile -QueueRoot $QueueRoot -Job $pendingJob
+                    Save-SAFinishedJob -QueueRoot $QueueRoot -Job $pendingJob
 
                     Write-SAOutcome -Level Success -Label "Job" -Text "Completed successfully"
                 } else {
@@ -504,8 +524,7 @@ function Start-SAWorker {
                     completedAt = Get-SATimestamp
                 }
 
-                Move-SAJobState -QueueRoot $QueueRoot -JobId $pendingJob.id -FromState 'running' -ToState 'failed'
-                Update-SAJobFile -QueueRoot $QueueRoot -Job $pendingJob
+                Save-SAFinishedJob -QueueRoot $QueueRoot -Job $pendingJob
                 
                 Write-SAOutcome -Level Error -Label "Job" -Text "Failed: $($_.Exception.Message)"
             } finally {
@@ -609,6 +628,9 @@ function Move-SAJobState {
     <#
     .SYNOPSIS
         Moves a job file between state directories.
+    .DESCRIPTION
+        Retries a file that is briefly in use, and throws when it still cannot be moved:
+        a job file left in pending would be picked up and processed again.
     #>
     [CmdletBinding()]
     param(
@@ -634,8 +656,46 @@ function Move-SAJobState {
         $toDir = Join-Path -Path $QueueRoot -ChildPath $ToState
         New-SADirectory -Path $toDir
         
-        Move-Item -LiteralPath $fromPath -Destination $toPath -Force
+        $attempts = $script:SAConstants.QueueMoveAttempts
+        for ($attempt = 1; $true; $attempt++) {
+            try {
+                # Without Stop, a file in use is only an error record and the caller carries on
+                Move-Item -LiteralPath $fromPath -Destination $toPath -Force -ErrorAction Stop
+                return
+            } catch {
+                if ($attempt -ge $attempts) {
+                    throw "Could not move job $JobId from $FromState to ${ToState}: $($_.Exception.Message)"
+                }
+                Write-SAVerbose -Label "Queue" -Text "Job file move to $ToState failed (attempt $attempt of $attempts): $($_.Exception.Message)"
+                Start-Sleep -Seconds $script:SAConstants.QueueMoveRetryDelaySeconds
+            }
+        }
     }
+}
+
+function Save-SAFinishedJob {
+    <#
+    .SYNOPSIS
+        Files a job under its final state (completed or failed).
+    .DESCRIPTION
+        The outcome is recorded even when the running file cannot be moved. The next worker
+        recognizes the leftover by this record (see Restore-SAOrphanedJobs).
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$QueueRoot,
+
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Job
+    )
+
+    try {
+        Move-SAJobState -QueueRoot $QueueRoot -JobId $Job.id -FromState 'running' -ToState $Job.state
+    } catch {
+        Write-SAOutcome -Level Warning -Label "Queue" -Text "$($_.Exception.Message). The next run cleans it up."
+    }
+    Update-SAJobFile -QueueRoot $QueueRoot -Job $Job
 }
 
 function Get-SANextPendingJob {
