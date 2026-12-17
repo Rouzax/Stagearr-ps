@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.19.0] - 2026-12-17
+
 ### Added
 - **The email time limit is a setting.** `timeoutSeconds` under `[notifications.email]` sets how long a send may take, in seconds. You only need to add it to change the default.
 
