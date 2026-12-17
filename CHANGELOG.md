@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixes
+- **A job is no longer processed twice when its queue file is briefly in use.** If the file could not be moved out of `pending/`, Stagearr processed the job anyway, found the file still waiting, and processed it again. The move is now tried up to 5 times. If it still fails, the job stays queued for the next run.
+- **The import warning says what happened.** `some silently skipped by Sonarr` did not say why files were missing. When the same download was imported before from another folder, the warning now names the episodes and says that the library may have the unprocessed version. When an earlier Stagearr run had already imported the files, there is no warning.
+
 ## [2.19.0] - 2026-12-17
 
 ### Added

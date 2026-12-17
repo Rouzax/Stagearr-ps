@@ -34,7 +34,13 @@ silently skipped (unless `-Force` is used).
 
 **Orphan recovery.** If a worker crashes mid-job, the job file is left in `running/`. The next
 worker to acquire the lock detects and moves any orphaned `running/` jobs back to `pending/`
-automatically before it starts processing.
+automatically before it starts processing. If that job is already filed in `completed/` or
+`failed/`, the leftover file is removed instead, so the job is not processed twice.
+
+**Files in use.** If a job file cannot be moved because something else has it open (a virus
+scanner, for example), Stagearr tries up to 5 times, a second apart. If it still cannot be moved
+to `running/`, the worker reports an error and stops; the job stays in `pending/` for the next
+run.
 
 **Retry scheduling.** Jobs can carry a `retryAfter` timestamp. The worker skips them until that
 time arrives (used internally for TBA-episode retries in Sonarr).

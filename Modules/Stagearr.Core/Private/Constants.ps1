@@ -53,6 +53,15 @@ $script:SAConstants = @{
 
     #endregion
     
+    #region Queue Defaults
+
+    # A job file can be in use for a moment (virus scanner, network share), so moving it
+    # between queue folders is retried before giving up
+    QueueMoveAttempts = 5
+    QueueMoveRetryDelaySeconds = 1
+
+    #endregion
+
     #region Lock Defaults
     
     # Default timeout waiting for lock acquisition (seconds)

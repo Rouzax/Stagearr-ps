@@ -89,6 +89,8 @@ This is the most common setup mistake. If both Stagearr and your *arr app are wa
 
 The fix is described on the [Importing](importing.md#prevent-radarrsonarr-from-auto-importing) page. In short, you must prevent the *arr app from monitoring the download folder directly, either by pointing its download client settings at an empty folder or by disabling Completed Download Handling.
 
+The job log can show this as `Imported 5 of 6 files (S01E01 already imported from another folder; the library may have the unprocessed version)`. If it started after you changed the save path in qBittorrent, the Remote Path Mapping in Radarr and Sonarr no longer matches; see the note on the Importing page.
+
 ---
 
 ### Episode title TBA (Sonarr)
