@@ -154,8 +154,9 @@ $script:SAConstants = @{
     
     #region Email Defaults
     
-    # Email send timeout (seconds)
-    EmailSendTimeoutSeconds = 10
+    # Default for notifications.email.timeoutSeconds. Covers the whole send, including
+    # starting a separate PowerShell process and loading Mailozaurr.
+    EmailSendTimeoutSeconds = 60
     
     #endregion
     

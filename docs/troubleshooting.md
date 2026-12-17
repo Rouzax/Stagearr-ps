@@ -169,6 +169,8 @@ See [Subtitle Processing](subtitles.md) for a full explanation of extraction, st
 - Check `smtp.server` and `smtp.port` in `config.toml`.
 - For Gmail, use an [App Password](https://support.google.com/accounts/answer/185833) rather than your regular account password.
 - Port 465 (implicit SSL) requires the [Mailozaurr](https://github.com/EvotecIT/Mailozaurr) module. Without it, use port 587 (STARTTLS).
+- `Email: Failed: Email send timed out after 60 seconds` in the job log means the mail server did not finish in time. Check the server and port first. If other emails do arrive and the server is just slow, raise `timeoutSeconds` under `[notifications.email]`.
+- A failed email is not retried and does not fail the job: the import stands, and the job log ends with `Result:   Completed with warnings`.
 - To test a run without sending email or Pushover messages, add `-SkipEmail` (also aliased as `-NoMail`):
 
 ```powershell

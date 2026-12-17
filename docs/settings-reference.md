@@ -262,6 +262,7 @@ Sends an HTML email report after each job. Disabled by default.
 | `fromName` | Display name shown in the From field. | `"Stagearr"` |
 | `subjectStyle` | Preset subject format. See [Email Notifications](email.md) for all styles. | `"detailed"` |
 | `subjectTemplate` | Custom subject line template. Used when `subjectStyle = "custom"`. | `""` |
+| `timeoutSeconds` | Longest a send may take, in whole seconds, including starting up the mail module. After that Stagearr stops the send, logs a warning, and does not retry. The next job waits while an email is being sent. A value that is not a whole number of at least 1 uses the default. | `60` |
 
 Available `subjectStyle` values: `detailed`, `quality`, `source`, `group`, `hash`, `none`, `custom`.
 

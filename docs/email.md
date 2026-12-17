@@ -241,4 +241,6 @@ user = "your_smtp_username"
 password = "your_smtp_password_or_app_password"
 ```
 
+A send may take up to 60 seconds. If your mail server needs longer, raise `timeoutSeconds` under `[notifications.email]`. An email that fails or runs out of time is not retried; the job itself is unaffected, and its log shows a warning.
+
 For all available settings, see the [Settings Reference](settings-reference.md).
