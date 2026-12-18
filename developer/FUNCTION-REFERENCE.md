@@ -602,6 +602,9 @@ The import result includes rich metadata for email enrichment:
 
 | Function | Purpose | File |
 |----------|---------|------|
+| `Get-SANotificationPoster` | Pick the poster for email and Pushover: Radarr/Sonarr first, then OMDb (internal) | ArrMetadata.ps1 |
+| `Get-SAArrPosterData` | Download the poster Radarr or Sonarr keeps for a title (internal) | ArrMetadata.ps1 |
+| `Test-SAPosterImage` | Whether image bytes are a complete, portrait poster (internal) | Omdb.ps1 |
 | `Send-SAEmail` | Send HTML email with optional inline image attachments | Notification.ps1 |
 | `Test-SAEmailConfig` | Send test email | Notification.ps1 |
 | `Get-SAEmailTimeoutSeconds` | Read `notifications.email.timeoutSeconds`, with the default for an absent or unusable value (internal) | Notification.ps1 |

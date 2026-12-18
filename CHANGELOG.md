@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixes
+- **Emails and Pushover messages show the real poster.** The poster came from OMDb, which passes on IMDb's main image for the title. For new films and shows that is often a scene from it. The poster now comes from Radarr or Sonarr, the same one your library shows. OMDb's image is the fallback, and is used only if it is taller than it is wide; otherwise the message has no poster.
+
 ## [2.19.1] - 2026-12-17
 
 ### Fixes

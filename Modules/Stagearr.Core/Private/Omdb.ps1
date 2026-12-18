@@ -216,6 +216,112 @@ function Invoke-SAOmdbRequest {
     }
 }
 
+function ConvertFrom-SAWebResponseBytes {
+    <#
+    .SYNOPSIS
+        Returns the body of an Invoke-WebRequest response as bytes.
+    .DESCRIPTION
+        Content is a string for some content types, so the raw stream is read when present.
+    #>
+    [CmdletBinding()]
+    [OutputType([byte[]])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Response
+    )
+
+    if ($Response.RawContentStream) {
+        $Response.RawContentStream.Position = 0
+        $memStream = [System.IO.MemoryStream]::new()
+        try {
+            $Response.RawContentStream.CopyTo($memStream)
+            return , $memStream.ToArray()
+        } finally {
+            $memStream.Dispose()
+        }
+    }
+    if ($Response.Content -is [byte[]]) {
+        return , $Response.Content
+    }
+    if ($Response.Content -is [string]) {
+        return , [System.Text.Encoding]::Latin1.GetBytes($Response.Content)
+    }
+    return , [byte[]]@()
+}
+
+function Test-SAPosterImage {
+    <#
+    .SYNOPSIS
+        Whether image bytes are a complete poster: clearly taller than wide. Pure function.
+    .DESCRIPTION
+        Reads the size from the JPEG frame header or the PNG header. A JPEG must also end
+        with its end marker, which a transfer cut off midway lacks. Other formats fail.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyCollection()]
+        [byte[]]$Bytes
+    )
+
+    $width = 0
+    $height = 0
+    if ($Bytes.Length -ge 24 -and $Bytes[0] -eq 0x89 -and $Bytes[1] -eq 0x50 -and $Bytes[2] -eq 0x4E -and $Bytes[3] -eq 0x47) {
+        $width = ([int]$Bytes[18] -shl 8) -bor $Bytes[19]
+        $height = ([int]$Bytes[22] -shl 8) -bor $Bytes[23]
+    } elseif ($Bytes.Length -ge 4 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xD8) {
+        if ($Bytes[-2] -ne 0xFF -or $Bytes[-1] -ne 0xD9) {
+            return $false
+        }
+        $i = 2
+        while ($i + 8 -lt $Bytes.Length -and $Bytes[$i] -eq 0xFF) {
+            $marker = $Bytes[$i + 1]
+            # Start-of-frame markers carry the size; C4, C8 and CC are other segments
+            if ($marker -ge 0xC0 -and $marker -le 0xCF -and $marker -notin 0xC4, 0xC8, 0xCC) {
+                $height = ([int]$Bytes[$i + 5] -shl 8) -bor $Bytes[$i + 6]
+                $width = ([int]$Bytes[$i + 7] -shl 8) -bor $Bytes[$i + 8]
+                break
+            }
+            $i += 2 + (([int]$Bytes[$i + 2] -shl 8) -bor $Bytes[$i + 3])
+        }
+    }
+
+    # Posters are 2:3; stills are wide and IMDb's thumbnails often square
+    return $width -gt 0 -and $height -ge $width * $script:SAConstants.PosterMinAspectRatio
+}
+
+function New-SAPosterData {
+    <#
+    .SYNOPSIS
+        Wraps poster bytes for an inline email attachment and the Pushover image.
+    .DESCRIPTION
+        Mailozaurr takes the Content-ID from the attachment's file name, so the ID carries
+        the extension.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [byte[]]$Bytes,
+
+        [Parameter()]
+        [string]$MimeType = 'image/jpeg'
+    )
+
+    $ext = switch ($MimeType) {
+        'image/png'  { '.png' }
+        'image/gif'  { '.gif' }
+        'image/webp' { '.webp' }
+        default      { '.jpg' }
+    }
+    return @{
+        Bytes     = $Bytes
+        MimeType  = $MimeType
+        ContentId = "poster-$([guid]::NewGuid().ToString('N').Substring(0, 8))$ext"
+    }
+}
+
 function Get-SAOmdbPosterData {
     <#
     .SYNOPSIS
@@ -231,7 +337,8 @@ function Get-SAOmdbPosterData {
         Gmail and most modern email clients block inline base64 images for security,
         but properly support CID-referenced attachments.
         
-        Returns $null on any failure (timeout, 404, network error).
+        Returns $null on any failure (timeout, 404, network error), and for an image that
+        is not a poster (see Test-SAPosterImage).
     .PARAMETER PosterUrl
         URL to the poster image (typically from OMDb Poster field).
     .PARAMETER TimeoutSeconds
@@ -274,33 +381,16 @@ function Get-SAOmdbPosterData {
             return $null
         }
         
-        # Get raw bytes - handle PS5.1 vs PS7 differences
-        # In PS7, Content may be returned as string for some content-types
-        # Use RawContentStream for reliable binary access across versions
-        $imageBytes = $null
-        
-        if ($response.RawContentStream) {
-            # PS5.1+ with RawContentStream available - most reliable method
-            $response.RawContentStream.Position = 0
-            $memStream = New-Object System.IO.MemoryStream
-            $response.RawContentStream.CopyTo($memStream)
-            $imageBytes = $memStream.ToArray()
-            $memStream.Dispose()
-        } elseif ($response.Content -is [byte[]]) {
-            # PS7 with binary content properly typed
-            $imageBytes = $response.Content
-        } elseif ($response.Content -is [string]) {
-            # PS7 may return string for some scenarios - try to decode
-            # This shouldn't happen for images but handle defensively
-            Write-SAVerbose -Label 'OMDb' -Text 'Content returned as string, attempting byte conversion'
-            $imageBytes = [System.Text.Encoding]::ISO88591.GetBytes($response.Content)
-        } else {
-            # Fallback - try direct assignment
-            $imageBytes = $response.Content
-        }
-        
+        $imageBytes = ConvertFrom-SAWebResponseBytes -Response $response
+
         if ($null -eq $imageBytes -or $imageBytes.Length -eq 0) {
             Write-SAVerbose -Label 'OMDb' -Text 'Poster download returned empty content'
+            return $null
+        }
+
+        # IMDb's main image for a new title is often a scene from it
+        if (-not (Test-SAPosterImage -Bytes $imageBytes)) {
+            Write-SAVerbose -Label 'OMDb' -Text 'Poster skipped: the image is not a poster (wider than tall, or incomplete)'
             return $null
         }
         
@@ -314,25 +404,10 @@ function Get-SAOmdbPosterData {
             $mimeType = 'image/webp'
         }
         
-        # Generate unique Content-ID with extension for Mailozaurr compatibility
-        # Mailozaurr uses filename as Content-ID, so we include extension
-        # Format: poster-{short-guid}.{ext} (e.g., poster-a1b2c3d4.jpg)
-        $ext = switch ($mimeType) {
-            'image/png'  { '.png' }
-            'image/gif'  { '.gif' }
-            'image/webp' { '.webp' }
-            default      { '.jpg' }
-        }
-        $contentId = "poster-$([guid]::NewGuid().ToString('N').Substring(0, 8))$ext"
-        
+        $posterData = New-SAPosterData -Bytes $imageBytes -MimeType $mimeType
         $sizeKb = [math]::Round($imageBytes.Length / 1024, 0)
-        Write-SAVerbose -Label 'OMDb' -Text "Poster downloaded ($sizeKb KB, CID: $contentId)"
-        
-        return @{
-            Bytes     = $imageBytes
-            MimeType  = $mimeType
-            ContentId = $contentId
-        }
+        Write-SAVerbose -Label 'OMDb' -Text "Poster downloaded ($sizeKb KB, CID: $($posterData.ContentId))"
+        return $posterData
         
     } catch [System.Net.WebException] {
         $errorMsg = $_.Exception.Message

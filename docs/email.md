@@ -164,8 +164,8 @@ See [Settings Reference](settings-reference.md#importersradarr) for details.
 
 | Source | Provides | Requires |
 |--------|----------|---------|
-| Radarr / Sonarr | Ratings, genre, runtime, plot | No extra config |
-| OMDb | Poster image (~25 KB), IMDb ID, ratings | Free API key |
+| Radarr / Sonarr | Poster, ratings, genre, runtime, plot | No extra config |
+| OMDb | Poster when Radarr or Sonarr has none, IMDb ID, ratings | Free API key |
 
 ### How it works
 
@@ -178,11 +178,11 @@ source = "auto"   # auto | omdb | none
 
 | Value | Behavior |
 |-------|---------|
-| `auto` | Merges ratings and genre from your `*`arr server with the OMDb poster. Falls back to whichever source is available. |
+| `auto` | Uses the poster, ratings and genre from your `*`arr server, and fills gaps from OMDb. Falls back to whichever source is available. |
 | `omdb` | Uses OMDb only (ignores `*`arr metadata) |
 | `none` | Disables metadata enrichment entirely |
 
-In `auto` mode, the pipeline queries OMDb early (during Initialize) using the IMDB ID from the `*`arr queue, then merges the result with metadata returned by the import scan. This gives a reliable small poster from OMDb and rich rating data from Radarr or Sonarr.
+In `auto` mode, the pipeline queries OMDb early (during Initialize) using the IMDB ID from the `*`arr queue, then merges the result with metadata returned by the import scan. The poster is the one Radarr or Sonarr keeps for the title, downloaded from your own server, so it matches your library. When that is not available, OMDb's image is used, but only if it is a poster: for new titles OMDb often has a scene from the film instead, and then the email has no poster.
 
 If metadata lookup fails for any reason (title mismatch, API timeout, quota exceeded), the email renders normally without enrichment. Metadata failure never blocks job completion.
 

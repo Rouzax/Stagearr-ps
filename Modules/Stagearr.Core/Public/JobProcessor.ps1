@@ -1035,9 +1035,8 @@ function Invoke-SAStandardJob {
     }
 
     # Email metadata enrichment
-    # OMDb (cached from early pipeline query) provides poster + ratings
-    # ArrMetadata (from import) provides *arr ratings/genre/plot
-    # Merge strategy: *arr base + OMDb poster, fill rating gaps from OMDb
+    # ArrMetadata (from import) provides *arr ratings/genre/plot, and its poster
+    # OMDb (cached from early pipeline query) fills rating gaps and is the poster fallback
     $omdbData = $null
 
     # Get metadata source from config (defaults to 'auto')
@@ -1067,15 +1066,12 @@ function Invoke-SAStandardJob {
             Write-SAVerbose -Text "Email metadata: None available (metadata.source = omdb but OMDb disabled)"
         }
     } elseif ($null -ne $arrMetadata) {
-        # Auto mode: merge *arr metadata with OMDb poster
+        # Auto mode: *arr metadata and poster, with OMDb filling the gaps
         $omdbData = $arrMetadata
+        $omdbData.PosterData = Get-SANotificationPoster -Config $Context.Config -ArrMetadata $arrMetadata -OmdbData $cachedOmdb
 
         if ($null -ne $cachedOmdb) {
-            Write-SAVerbose -Text "Email metadata: Merging ArrMetadata + OMDb poster"
-            # Overlay OMDb poster (small, reliable ~25KB)
-            if ($cachedOmdb.PosterData) {
-                $omdbData.PosterData = $cachedOmdb.PosterData
-            }
+            Write-SAVerbose -Text "Email metadata: Merging ArrMetadata + OMDb"
             # Fill missing ratings from OMDb
             if (-not $omdbData.ImdbRating -and $cachedOmdb.ImdbRating) {
                 $omdbData.ImdbRating = $cachedOmdb.ImdbRating

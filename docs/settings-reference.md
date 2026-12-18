@@ -285,7 +285,7 @@ Controls which metadata source enriches the email with ratings, genre, and poste
 
 | Key | Description | Default |
 |-----|-------------|---------|
-| `source` | `auto` merges Radarr/Sonarr ratings with the OMDb poster when available; `omdb` uses OMDb only; `none` disables metadata enrichment entirely. | `"auto"` |
+| `source` | `auto` uses the ratings, genre and poster from Radarr or Sonarr, and fills gaps from OMDb; `omdb` uses OMDb only; `none` disables metadata enrichment entirely. | `"auto"` |
 
 See [Email Notifications](email.md) for how metadata is fetched and displayed.
 
@@ -302,7 +302,7 @@ Sends a formatted Pushover message after each job, to the people routed for its 
 | `timeoutSeconds` | How long to wait for Pushover per message. All sends for one job together stop after 30 seconds. | `10` |
 | `sound` | Pushover sound for normal messages. Empty uses each person's default. | `""` |
 | `failureSound` | Pushover sound for failed jobs, which are also sent at high priority. | `"falling"` |
-| `poster` | Attach the OMDb poster as the message image. Turn off for text-only messages. Needs OMDb with its poster enabled. | `true` |
+| `poster` | Attach the poster as the message image: the one Radarr or Sonarr keeps for the title, or else OMDb's. Turn off for text-only messages. | `true` |
 | `plot` | Show a short plot above the details: from OMDb, or from Radarr or Sonarr when OMDb has none. Independent of `[omdb.display] plot`, which only controls the email. | `true` |
 | `recipients` | One `"name\|userOrGroupKey\|all"` or `"name\|key\|success"` string per person. `success` only gets jobs that imported something. | `[]` |
 | `routes` | One `"labels\|names"` string per route, with commas between labels or names. `tv` and `movie` also match their `[labels]` aliases; `*` covers labels no other route names. | `[]` |
@@ -327,7 +327,7 @@ Get a free API key (1,000 requests/day) at [omdbapi.com](https://www.omdbapi.com
 
 | Key | Description | Default |
 |-----|-------------|---------|
-| `enabled` | Embed the OMDb movie poster image in the email. | `true` |
+| `enabled` | Download OMDb's poster. Stagearr uses it only when Radarr or Sonarr has none, and only if the image is a poster (taller than wide). | `true` |
 
 ### [omdb.display]
 

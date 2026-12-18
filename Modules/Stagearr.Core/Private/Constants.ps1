@@ -53,6 +53,18 @@ $script:SAConstants = @{
 
     #endregion
     
+    #region Poster
+
+    # Smallest height-to-width ratio accepted as a poster (posters are 1.5)
+    PosterMinAspectRatio = 1.2
+
+    # Size of the poster Radarr and Sonarr serve from their own cache
+    ArrPosterFile = 'poster-500.jpg'
+
+    ArrPosterTimeoutSeconds = 10
+
+    #endregion
+
     #region Queue Defaults
 
     # A job file can be in use for a moment (virus scanner, network share), so moving it
