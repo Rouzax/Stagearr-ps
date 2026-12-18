@@ -162,7 +162,7 @@ function ConvertTo-SAArrMetadata {
     # Web UI route key: Radarr serves /movie/<titleSlug>, Sonarr /series/<titleSlug>.
     $titleSlug = & $normalizeValue $media.titleSlug
 
-    # Build normalized result (poster comes from OMDb, not *arr)
+    # Build normalized result (the poster is added later, see Get-SANotificationPoster)
     $result = @{
         Title          = & $normalizeValue $media.title
         Year           = if ($media.year -gt 0) { [string]$media.year } else { $null }
@@ -184,6 +184,102 @@ function ConvertTo-SAArrMetadata {
     }
 
     return $result
+}
+
+function Get-SAArrPosterData {
+    <#
+    .SYNOPSIS
+        Downloads the poster Radarr or Sonarr keeps for a title. Never throws.
+    .DESCRIPTION
+        Radarr and Sonarr cache each title's poster from TMDb or TheTVDB and serve resized
+        copies, so this download comes from the local server and matches the library.
+        Returns $null when the download fails or is not a complete poster.
+    .PARAMETER Config
+        The importer's config hashtable (host, port, apiKey, ssl, urlRoot).
+    .PARAMETER ArrId
+        Radarr movie id or Sonarr series id.
+    .OUTPUTS
+        Hashtable with Bytes, MimeType and ContentId, or $null.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Config,
+
+        [Parameter(Mandatory = $true)]
+        [object]$ArrId
+    )
+
+    try {
+        $urlInfo = Get-SAImporterBaseUrl -Config $Config
+        $headers = @{ 'X-Api-Key' = $Config.apiKey }
+        if ($urlInfo.HostHeader) {
+            $headers['Host'] = $urlInfo.HostHeader
+        }
+        $uri = "$($urlInfo.Url)/api/v3/mediacover/$ArrId/$($script:SAConstants.ArrPosterFile)"
+        $response = Invoke-WebRequest -Uri $uri -Headers $headers -TimeoutSec $script:SAConstants.ArrPosterTimeoutSeconds `
+            -UseBasicParsing -ErrorAction Stop -Verbose:$false
+        $bytes = ConvertFrom-SAWebResponseBytes -Response $response
+
+        if (-not (Test-SAPosterImage -Bytes $bytes)) {
+            Write-SAVerbose -Label 'Poster' -Text "Library poster skipped: not a complete poster ($($bytes.Length) bytes)"
+            return $null
+        }
+        $posterData = New-SAPosterData -Bytes $bytes -MimeType 'image/jpeg'
+        Write-SAVerbose -Label 'Poster' -Text "Library poster downloaded ($([math]::Round($bytes.Length / 1024)) KB, CID: $($posterData.ContentId))"
+        return $posterData
+    } catch {
+        Write-SAVerbose -Label 'Poster' -Text "Library poster download failed: $($_.Exception.Message)"
+        return $null
+    }
+}
+
+function Get-SANotificationPoster {
+    <#
+    .SYNOPSIS
+        Picks the poster for the email and Pushover message. Never throws.
+    .DESCRIPTION
+        The poster Radarr or Sonarr keeps comes first: it matches the library, and OMDb
+        passes on IMDb's main image, which for a new title is often a scene from it.
+        OMDb's poster, already checked for shape, is the fallback.
+    .PARAMETER Config
+        Full configuration hashtable.
+    .PARAMETER ArrMetadata
+        Output of ConvertTo-SAArrMetadata, or $null (Medusa, or no import).
+    .PARAMETER OmdbData
+        OMDb result with PosterData, or $null.
+    .OUTPUTS
+        Poster hashtable (Bytes, MimeType, ContentId), or $null.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Config,
+
+        [Parameter()]
+        [AllowNull()]
+        [object]$ArrMetadata,
+
+        [Parameter()]
+        [AllowNull()]
+        [object]$OmdbData
+    )
+
+    if ($null -ne $ArrMetadata -and $null -ne $ArrMetadata.ArrId) {
+        $importer = if ($ArrMetadata.Type -eq 'movie') { $Config.importers.radarr } else { $Config.importers.sonarr }
+        if ($importer -is [hashtable] -and $importer.enabled -eq $true) {
+            $arrPoster = Get-SAArrPosterData -Config $importer -ArrId $ArrMetadata.ArrId
+            if ($null -ne $arrPoster) {
+                return $arrPoster
+            }
+        }
+    }
+    if ($null -ne $OmdbData -and $null -ne $OmdbData.PosterData) {
+        return $OmdbData.PosterData
+    }
+    return $null
 }
 
 function Get-SAImportableFiles {
